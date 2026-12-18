@@ -138,14 +138,14 @@ final class TaskStore {
         loadDay()
     }
 
-    func addTask(title: String, type: TaskType) {
+    func addTask(title: String, type: TaskType, weekdays: [Int] = []) {
         guard let core else {
             actionError = "پایگاه داده در دسترس نیست"
             return
         }
         actionError = nil
         do {
-            try core.createTask(title: title, type: type, date: selected)
+            try core.createTask(title: title, type: type, date: selected, weekdays: weekdays)
             notifySuccess()
             reload()
         } catch {

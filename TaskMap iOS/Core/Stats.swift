@@ -50,7 +50,9 @@ SELECT COUNT(*),
 FROM tasks t
 LEFT JOIN task_completions c ON c.task_id = t.id AND c.date = ?1
 WHERE ((t.type = 'once' AND t.start_date = ?1)
-    OR (t.type = 'daily' AND t.start_date <= ?1 AND (t.end_date IS NULL OR t.end_date > ?1)))
+    OR (t.type = 'daily' AND t.start_date <= ?1 AND (t.end_date IS NULL OR t.end_date > ?1))
+    OR (t.type = 'weekly' AND t.start_date <= ?1 AND (t.end_date IS NULL OR t.end_date > ?1)
+        AND instr(',' || COALESCE(t.weekdays, '') || ',', ',' || ?2 || ',') > 0))
   AND NOT EXISTS (SELECT 1 FROM task_exclusions x WHERE x.task_id = t.id AND x.date = ?1)
 """
 
@@ -63,7 +65,10 @@ extension TaskCore {
         var cursor = from
         while cursor <= to {
             do {
-                try statement.bind([.text(cursor)])
+                try statement.bind([
+                    .text(cursor),
+                    .text(String(Dates.weekdayIndex(cursor)))
+                ])
                 if try statement.step() {
                     let total = Int(statement.int(0))
                     let done = Int(statement.int(1))

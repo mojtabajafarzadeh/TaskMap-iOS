@@ -120,7 +120,7 @@ struct SettingsSheet: View {
     @State private var backupStatus: BackupStatus?
 
     var body: some View {
-        ScrollView {
+        ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Text("تنظیمات")
@@ -456,7 +456,7 @@ struct GuideSheet: View {
                 }
                 .buttonStyle(SecondaryButtonStyle(palette: palette))
             }
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(points, id: \.self) { point in
                         HStack(alignment: .top, spacing: 8) {
@@ -568,7 +568,7 @@ struct SearchSheet: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 24)
         } else {
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(groups) { group in
                         VStack(alignment: .leading, spacing: 6) {
@@ -609,8 +609,8 @@ struct SearchSheet: View {
                     .strikethrough(result.done, color: palette.fgMuted)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                if result.type == .daily {
-                    Text("🔁 روزانه")
+                if result.type != .once {
+                    Text(result.type == .daily ? "🔁 روزانه" : "📅 هفتگی")
                         .font(.vazir(size: 11, weight: .medium))
                         .foregroundStyle(palette.accent)
                         .padding(.horizontal, 6)

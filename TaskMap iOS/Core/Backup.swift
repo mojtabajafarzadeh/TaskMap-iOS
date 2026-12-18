@@ -22,6 +22,7 @@ struct TaskBackupTask: Codable, Equatable {
     let endDate: String?
     let completions: [String]
     let exclusions: [String]
+    var weekdays: [Int]? = nil
 }
 
 struct TaskBackup: Codable, Equatable {
@@ -41,7 +42,7 @@ struct BackupImportResult: Equatable {
 extension TaskCore {
     func makeBackup() throws -> TaskBackup {
         let taskStatement = try db.prepare(
-            "SELECT id, title, type, start_date, end_date FROM tasks ORDER BY id;"
+            "SELECT id, title, type, start_date, end_date, weekdays FROM tasks ORDER BY id;"
         )
         let completionStatement = try db.prepare(
             "SELECT date FROM task_completions WHERE task_id = ? ORDER BY date;"
@@ -56,6 +57,9 @@ extension TaskCore {
             let type = taskStatement.text(2) ?? TaskType.once.rawValue
             let startDate = taskStatement.text(3) ?? ""
             let endDate = taskStatement.text(4)
+            let weekdays = type == TaskType.weekly.rawValue
+                ? TaskCore.parseWeekdays(taskStatement.text(5))
+                : nil
 
             try completionStatement.bind([.int(taskId)])
             var completions: [String] = []
@@ -80,7 +84,8 @@ extension TaskCore {
                     startDate: startDate,
                     endDate: endDate,
                     completions: completions,
-                    exclusions: exclusions
+                    exclusions: exclusions,
+                    weekdays: weekdays
                 )
             )
         }
@@ -128,12 +133,13 @@ extension TaskCore {
                     mergedTasks += 1
                 } else {
                     _ = try db.run(
-                        "INSERT INTO tasks (title, type, start_date, end_date) VALUES (?, ?, ?, ?);",
+                        "INSERT INTO tasks (title, type, start_date, end_date, weekdays) VALUES (?, ?, ?, ?, ?);",
                         [
                             .text(title),
                             .text(task.type),
                             .text(task.startDate),
-                            task.endDate.map { SQLValue.text($0) } ?? .null
+                            task.endDate.map { SQLValue.text($0) } ?? .null,
+                            weekdaysValue(for: task)
                         ]
                     )
                     taskId = db.lastInsertRowID
@@ -182,8 +188,14 @@ extension TaskCore {
                 guard Dates.isValidDate(endDate) else {
                     throw InvalidInputError("تاریخ نامعتبر است")
                 }
-                if type == .daily, endDate <= task.startDate {
+                if type == .daily || type == .weekly, endDate <= task.startDate {
                     throw InvalidInputError("تاریخ نامعتبر است")
+                }
+            }
+            if type == .weekly {
+                guard let days = task.weekdays, !days.isEmpty,
+                      days.allSatisfy({ (0...6).contains($0) }) else {
+                    throw InvalidInputError("روزهای هفته نامعتبر است")
                 }
             }
             for date in task.completions where !Dates.isValidDate(date) {
@@ -197,15 +209,25 @@ extension TaskCore {
 
     private func existingTaskId(for task: TaskBackupTask, title: String) throws -> Int64? {
         let statement = try db.prepare(
-            "SELECT id FROM tasks WHERE title = ? AND type = ? AND start_date = ? AND end_date IS ? ORDER BY id LIMIT 1;"
+            "SELECT id FROM tasks WHERE title = ? AND type = ? AND start_date = ? AND end_date IS ? AND weekdays IS ? ORDER BY id LIMIT 1;"
         )
         try statement.bind([
             .text(title),
             .text(task.type),
             .text(task.startDate),
-            task.endDate.map { SQLValue.text($0) } ?? .null
+            task.endDate.map { SQLValue.text($0) } ?? .null,
+            weekdaysValue(for: task)
         ])
         guard try statement.step() else { return nil }
         return statement.int(0)
+    }
+
+    private func weekdaysValue(for task: TaskBackupTask) -> SQLValue {
+        guard task.type == TaskType.weekly.rawValue, let days = task.weekdays else {
+            return .null
+        }
+        let normalized = TaskCore.normalizedWeekdays(days)
+        guard !normalized.isEmpty else { return .null }
+        return .text(normalized.map(String.init).joined(separator: ","))
     }
 }

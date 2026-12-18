@@ -146,6 +146,12 @@ final class Database {
                 try exec("PRAGMA user_version = 1;")
             }
         }
+        if version < 2 {
+            try transaction {
+                try exec("ALTER TABLE tasks ADD COLUMN weekdays TEXT;")
+                try exec("PRAGMA user_version = 2;")
+            }
+        }
     }
 
     private static let schemaV1 = """

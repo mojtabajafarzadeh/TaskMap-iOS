@@ -97,6 +97,7 @@ struct TaskMapTests {
         try withTemporaryCore { try testStats($0) }
         try withTemporaryCore { try testSearch($0) }
         try withTemporaryCore { try testBackup($0) }
+        try withTemporaryCore { try testWeeklyFlow($0) }
         try testPersistence()
     }
 
@@ -226,7 +227,9 @@ struct TaskMapTests {
     // MARK: - Schema
 
     static func testSchema(_ core: TaskCore) throws {
-        checkEqual(try core.db.userVersion(), 1, "user_version is migrated to 1")
+        checkEqual(try core.db.userVersion(), 2, "user_version is migrated to 2")
+        let taskColumns = try core.db.query("PRAGMA table_info(tasks);") { $0.text(1) ?? "" }
+        check(taskColumns.contains("weekdays"), "tasks table has weekdays column")
         let tables = try core.db.query(
             "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;"
         ) { $0.text(0) ?? "" }
@@ -254,7 +257,13 @@ struct TaskMapTests {
             _ = try core.createTask(title: String(repeating: "ا", count: 201), type: .once, date: today)
         }
         expectThrows(InvalidInputError("نوع تسک نامعتبر است"), "createTask rejects invalid type") {
-            _ = try core.createTask(title: "خرید", type: "weekly", date: today)
+            _ = try core.createTask(title: "خرید", type: "monthly", date: today)
+        }
+        expectThrows(InvalidInputError("روزهای هفته نامعتبر است"), "createTask rejects weekly without weekdays") {
+            _ = try core.createTask(title: "خرید", type: .weekly, date: today)
+        }
+        expectThrows(InvalidInputError("روزهای هفته نامعتبر است"), "createTask rejects invalid weekday") {
+            _ = try core.createTask(title: "خرید", type: .weekly, date: today, weekdays: [7])
         }
         expectThrows(InvalidInputError("نوع تسک نامعتبر است"), "createTask rejects empty type") {
             _ = try core.createTask(title: "خرید", type: "", date: today)
@@ -665,7 +674,19 @@ struct TaskMapTests {
         }
         expectThrows(InvalidInputError("نوع تسک نامعتبر است"), "import rejects invalid type") {
             let bad = TaskBackup(version: 1, tasks: [
+                TaskBackupTask(title: "تسک", type: "monthly", startDate: today, endDate: nil, completions: [], exclusions: [])
+            ])
+            _ = try core.importBackup(bad, mode: .merge)
+        }
+        expectThrows(InvalidInputError("روزهای هفته نامعتبر است"), "import rejects weekly without weekdays") {
+            let bad = TaskBackup(version: 1, tasks: [
                 TaskBackupTask(title: "تسک", type: "weekly", startDate: today, endDate: nil, completions: [], exclusions: [])
+            ])
+            _ = try core.importBackup(bad, mode: .merge)
+        }
+        expectThrows(InvalidInputError("روزهای هفته نامعتبر است"), "import rejects invalid weekday") {
+            let bad = TaskBackup(version: 1, tasks: [
+                TaskBackupTask(title: "تسک", type: "weekly", startDate: today, endDate: nil, completions: [], exclusions: [], weekdays: [9])
             ])
             _ = try core.importBackup(bad, mode: .merge)
         }
@@ -743,6 +764,106 @@ struct TaskMapTests {
         checkEqual(try other.tasks(for: tomorrow).count, 1, "replace restores daily task")
     }
 
+    // MARK: - Weekly
+
+    static func testWeeklyFlow(_ core: TaskCore) throws {
+        let today = Dates.today
+        let yesterday = Dates.addDays(today, -1)
+        let tomorrow = Dates.addDays(today, 1)
+        let todayIndex = Dates.weekdayIndex(today)
+        let tomorrowIndex = Dates.weekdayIndex(tomorrow)
+
+        let weekly = try core.createTask(
+            title: "باشگاه",
+            type: .weekly,
+            date: today,
+            weekdays: [todayIndex, tomorrowIndex]
+        )
+        checkEqual(weekly.type, .weekly, "weekly task reports weekly type")
+        let todayIDs = try core.tasks(for: today).map(\.id)
+        check(todayIDs.contains(weekly.id), "weekly task applies on a selected weekday")
+        let tomorrowIDs = try core.tasks(for: tomorrow).map(\.id)
+        check(tomorrowIDs.contains(weekly.id), "weekly task applies on its other selected weekday")
+
+        let dayAfter = Dates.addDays(today, 2)
+        if Dates.weekdayIndex(dayAfter) != todayIndex, Dates.weekdayIndex(dayAfter) != tomorrowIndex {
+            let dayAfterIDs = try core.tasks(for: dayAfter).map(\.id)
+            check(!dayAfterIDs.contains(weekly.id), "weekly task skips unselected weekdays")
+        }
+        checkEqual(try core.tasks(for: yesterday).count, 0, "weekly task does not appear before its start")
+
+        let toggled = try core.toggleCompletion(taskId: weekly.id, date: today)
+        checkEqual(toggled.done, true, "weekly task can be toggled on a selected day")
+        checkEqual(
+            core.stats(from: today, to: today),
+            [DayStats(date: today, total: 1, done: 1)],
+            "weekly task counts in stats on a selected day"
+        )
+        let skippedDay = Dates.addDays(today, 2)
+        if Dates.weekdayIndex(skippedDay) != todayIndex, Dates.weekdayIndex(skippedDay) != tomorrowIndex {
+            checkEqual(core.stats(from: skippedDay, to: skippedDay), [], "weekly task does not count on unselected day")
+            expectThrows(TaskNotOnDateError(), "toggle weekly task on unselected weekday") {
+                _ = try core.toggleCompletion(taskId: weekly.id, date: skippedDay)
+            }
+        }
+
+        let searchGroups = try core.searchTasks(query: "باشگاه")
+        checkEqual(searchGroups.map(\.date), [today], "search finds weekly task on its selected day")
+        checkEqual(searchGroups.first?.results.first?.done, true, "search shows weekly completion")
+
+        try core.deleteTask(taskId: weekly.id, date: today, scope: .today)
+        let excludedTodayIDs = try core.tasks(for: today).map(\.id)
+        check(!excludedTodayIDs.contains(weekly.id), "weekly delete today removes only that day")
+        let stillTomorrowIDs = try core.tasks(for: tomorrow).map(\.id)
+        check(stillTomorrowIDs.contains(weekly.id), "weekly delete today keeps other weekdays")
+
+        try core.deleteTask(taskId: weekly.id, date: tomorrow, scope: .all)
+        let endedTomorrowIDs = try core.tasks(for: tomorrow).map(\.id)
+        check(!endedTomorrowIDs.contains(weekly.id), "weekly delete all from tomorrow ends task")
+        let endedLaterIDs = try core.tasks(for: Dates.addDays(tomorrow, 7)).map(\.id)
+        check(!endedLaterIDs.contains(weekly.id), "ended weekly task never returns")
+
+        let pastWeekly = try core.createTask(
+            title: "شنا",
+            type: .weekly,
+            date: yesterday,
+            weekdays: [todayIndex]
+        )
+        checkEqual(try core.tasks(for: yesterday).count, 0, "weekly task created for past starts today")
+        let pastIDs = try core.tasks(for: today).map(\.id)
+        check(pastIDs.contains(pastWeekly.id), "past weekly task starts on today when weekday matches")
+
+        let futureWeekly = try core.createTask(
+            title: "دوچرخه",
+            type: .weekly,
+            date: tomorrow,
+            weekdays: [tomorrowIndex]
+        )
+        let futureTomorrowIDs = try core.tasks(for: tomorrow).map(\.id)
+        check(futureTomorrowIDs.contains(futureWeekly.id), "future weekly task appears on its start weekday")
+        let todayBeforeStartIDs = try core.tasks(for: today).map(\.id)
+        check(!todayBeforeStartIDs.contains(futureWeekly.id), "future weekly task does not appear before start")
+
+        let backup = try core.makeBackup()
+        let backedWeekly = backup.tasks.first { $0.title == "دوچرخه" }
+        checkEqual(backedWeekly?.type, "weekly", "backup keeps weekly type")
+        checkEqual(backedWeekly?.weekdays, Optional([tomorrowIndex]), "backup keeps weekly weekdays")
+
+        let legacyJSON = """
+        {"version":1,"tasks":[{"title":"قدیمی","type":"once","startDate":"\(today)","completions":[],"exclusions":[]}]}
+        """
+        let legacy = try core.decodeBackup(from: Data(legacyJSON.utf8))
+        checkEqual(legacy.tasks.first?.weekdays, nil, "old backup without weekdays still decodes")
+
+        let importedJSON = """
+        {"version":1,"tasks":[{"title":"هفتگی تازه","type":"weekly","startDate":"\(today)","completions":[],"exclusions":[],"weekdays":[\(todayIndex)]}]}
+        """
+        let imported = try core.importBackup(from: Data(importedJSON.utf8), mode: .merge)
+        checkEqual(imported.addedTasks, 1, "import accepts weekly task with weekdays")
+        let importedTitles = try core.tasks(for: today).map(\.title)
+        check(importedTitles.contains("هفتگی تازه"), "imported weekly task appears on its weekday")
+    }
+
     // MARK: - Persistence
 
     static func testPersistence() throws {
@@ -760,7 +881,7 @@ struct TaskMapTests {
         }
 
         let reopened = try TaskCore(path: path)
-        checkEqual(try reopened.db.userVersion(), 1, "user_version stays 1 after reopening")
+        checkEqual(try reopened.db.userVersion(), 2, "user_version stays 2 after reopening")
         let items = try reopened.tasks(for: today)
         checkEqual(items.count, 1, "data persists after reopening database")
         checkEqual(items.first?.id, taskId, "id persists after reopening database")

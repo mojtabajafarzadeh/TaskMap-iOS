@@ -1,14 +1,23 @@
 import SwiftUI
 
 struct DaySectionView: View {
+    private enum DayTaskFilter: String, CaseIterable {
+        case all
+        case open
+        case done
+    }
+
     let onOpenCalendar: () -> Void
 
     @Environment(TaskStore.self) private var store
     @Environment(\.palette) private var palette
 
+    @State private var filter: DayTaskFilter = .all
     @State private var newTitle = ""
     @State private var showAddDialog = false
     @State private var pendingTitle = ""
+    @State private var showWeekdayPicker = false
+    @State private var weeklySelection: Set<Int> = []
     @State private var editingTask: TaskItem?
     @State private var deletingTask: TaskItem?
     @FocusState private var inputFocused: Bool
@@ -30,6 +39,31 @@ struct DaySectionView: View {
         return Int((Double(doneCount) / Double(totalCount) * 100).rounded())
     }
 
+    private var filteredTasks: [TaskItem] {
+        switch filter {
+        case .all:
+            return store.tasks
+        case .open:
+            return store.tasks.filter { !$0.done }
+        case .done:
+            return store.tasks.filter(\.done)
+        }
+    }
+
+    private var emptyMessage: String {
+        if totalCount == 0 {
+            return "تسکی برای این روز نیست."
+        }
+        switch filter {
+        case .open:
+            return "تسک انجام‌نشده‌ای برای این روز نیست."
+        case .done:
+            return "تسک انجام‌شده‌ای برای این روز نیست."
+        case .all:
+            return "تسکی برای این روز نیست."
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             dayHeader
@@ -43,6 +77,12 @@ struct DaySectionView: View {
                     .foregroundStyle(palette.fgMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Picker("فیلتر تسک‌ها", selection: $filter) {
+                Text("همه").tag(DayTaskFilter.all)
+                Text("انجام‌نشده").tag(DayTaskFilter.open)
+                Text("انجام‌شده").tag(DayTaskFilter.done)
+            }
+            .pickerStyle(.segmented)
             taskList
         }
         .padding(12)
@@ -151,10 +191,88 @@ struct DaySectionView: View {
                 store.addTask(title: pendingTitle, type: .daily)
                 finishAdd()
             }
+            Button("📅 روزهای هفته") {
+                weeklySelection = []
+                showWeekdayPicker = true
+            }
             Button("انصراف", role: .cancel) {}
         } message: {
             Text(addDialogMessage)
         }
+        .sheet(isPresented: $showWeekdayPicker) {
+            weekdayPickerSheet
+        }
+    }
+
+    private static let weekdaySymbols = ["ش", "ی", "د", "س", "چ", "پ", "ج"]
+
+    private var weekdayPickerSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("روزهای هفته")
+                .font(.vazir(size: 18, weight: .bold))
+                .foregroundStyle(palette.fg)
+            Text("«\(pendingTitle)»")
+                .font(.vazir(size: 14, weight: .medium))
+                .foregroundStyle(palette.fgMuted)
+                .lineLimit(2)
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
+                spacing: 6
+            ) {
+                ForEach(Array(Self.weekdaySymbols.enumerated()), id: \.offset) { pair in
+                    weekdayChip(index: pair.offset, label: pair.element)
+                }
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("انصراف") {
+                    showWeekdayPicker = false
+                }
+                .buttonStyle(SecondaryButtonStyle(palette: palette))
+                Button("افزودن") {
+                    let days = weeklySelection.sorted()
+                    store.addTask(title: pendingTitle, type: .weekly, weekdays: days)
+                    showWeekdayPicker = false
+                    finishAdd()
+                }
+                .buttonStyle(PrimaryButtonStyle(palette: palette, isEnabled: !weeklySelection.isEmpty))
+                .disabled(weeklySelection.isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(palette.canvas.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(palette.canvas)
+    }
+
+    private func weekdayChip(index: Int, label: String) -> some View {
+        let isSelected = weeklySelection.contains(index)
+        return Button {
+            if isSelected {
+                weeklySelection.remove(index)
+            } else {
+                weeklySelection.insert(index)
+            }
+        } label: {
+            Text(label)
+                .font(.vazir(size: 15, weight: .semiBold))
+                .foregroundStyle(isSelected ? palette.onPrimary : palette.fg)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isSelected ? palette.primary : palette.surface)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(palette.border, lineWidth: 1)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Dates.weekdayNames[index])
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
     }
 
     private func requestAdd() {
@@ -191,15 +309,15 @@ struct DaySectionView: View {
 
     @ViewBuilder
     private var taskList: some View {
-        if store.tasks.isEmpty {
-            Text("تسکی برای این روز نیست.")
+        if filteredTasks.isEmpty {
+            Text(emptyMessage)
                 .font(.vazir(size: 13))
                 .foregroundStyle(palette.fgMuted)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 16)
         } else {
             VStack(spacing: 8) {
-                ForEach(store.tasks) { task in
+                ForEach(filteredTasks) { task in
                     TaskRowView(
                         task: task,
                         palette: palette,
@@ -251,9 +369,14 @@ struct DaySectionView: View {
 
     private var deleteDialogTitle: String {
         guard let task = deletingTask else { return "" }
-        return task.type == .daily
-            ? "این تسک هر روز تکرار می‌شود. چطور حذف شود؟"
-            : "این تسک فقط مخصوص همین روز است. حذف شود؟"
+        switch task.type {
+        case .once:
+            return "این تسک فقط مخصوص همین روز است. حذف شود؟"
+        case .daily:
+            return "این تسک هر روز تکرار می‌شود. چطور حذف شود؟"
+        case .weekly:
+            return "این تسک هر هفته تکرار می‌شود. چطور حذف شود؟"
+        }
     }
 }
 
@@ -283,8 +406,8 @@ private struct TaskRowView: View {
                     .strikethrough(task.done, color: palette.fgMuted)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                if task.type == .daily {
-                    Text("🔁 روزانه")
+                if task.type != .once {
+                    Text(task.type == .daily ? "🔁 روزانه" : "📅 هفتگی")
                         .font(.vazir(size: 11, weight: .medium))
                         .foregroundStyle(palette.accent)
                         .padding(.horizontal, 6)

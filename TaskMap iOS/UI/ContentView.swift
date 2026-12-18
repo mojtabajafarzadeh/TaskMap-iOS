@@ -13,7 +13,7 @@ struct ContentView: View {
         ZStack {
             palette.canvas.ignoresSafeArea()
             ScrollViewReader { proxy in
-                ScrollView {
+                ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
                         header
                         if let message = store.dayError ?? store.actionError {

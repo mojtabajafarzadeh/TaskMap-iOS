@@ -3,6 +3,7 @@ import Foundation
 enum TaskType: String, CaseIterable {
     case once
     case daily
+    case weekly
 }
 
 struct TaskItem: Identifiable, Equatable {
@@ -71,14 +72,16 @@ struct TaskSearchGroup: Identifiable, Equatable {
 final class TaskCore {
     let db: Database
 
-    private static let taskColumns = "SELECT id, title, type, start_date, end_date FROM tasks WHERE id = ?;"
+    private static let taskColumns = "SELECT id, title, type, start_date, end_date, weekdays FROM tasks WHERE id = ?;"
     private static let tasksForDateSQL = """
     SELECT t.id, t.title, t.type,
            EXISTS(SELECT 1 FROM task_completions c WHERE c.task_id = t.id AND c.date = ?1),
            COALESCE((SELECT e.version FROM task_events e WHERE e.task_id = t.id AND e.date = ?1), 0)
     FROM tasks t
     WHERE ((t.type = 'once' AND t.start_date = ?1)
-        OR (t.type = 'daily' AND t.start_date <= ?1 AND (t.end_date IS NULL OR t.end_date > ?1)))
+        OR (t.type = 'daily' AND t.start_date <= ?1 AND (t.end_date IS NULL OR t.end_date > ?1))
+        OR (t.type = 'weekly' AND t.start_date <= ?1 AND (t.end_date IS NULL OR t.end_date > ?1)
+            AND instr(',' || COALESCE(t.weekdays, '') || ',', ',' || ?2 || ',') > 0))
       AND NOT EXISTS (SELECT 1 FROM task_exclusions x WHERE x.task_id = t.id AND x.date = ?1)
     ORDER BY t.id;
     """
@@ -89,6 +92,7 @@ final class TaskCore {
         let type: TaskType
         let startDate: String
         let endDate: String?
+        let weekdays: Set<Int>
     }
 
     init(db: Database) {
@@ -113,7 +117,10 @@ final class TaskCore {
             throw InvalidInputError("تاریخ نامعتبر است")
         }
         let statement = try db.prepare(Self.tasksForDateSQL)
-        try statement.bind([.text(date)])
+        try statement.bind([
+            .text(date),
+            .text(String(Dates.weekdayIndex(date)))
+        ])
         var items: [TaskItem] = []
         while try statement.step() {
             let rawType = statement.text(2) ?? ""
@@ -136,7 +143,7 @@ final class TaskCore {
         guard !needle.isEmpty else { return [] }
         let today = Dates.today
         let statement = try db.prepare(
-            "SELECT id, title, type, start_date, end_date FROM tasks ORDER BY id;"
+            "SELECT id, title, type, start_date, end_date, weekdays FROM tasks ORDER BY id;"
         )
         var results: [TaskSearchResult] = []
         while try statement.step() {
@@ -149,8 +156,7 @@ final class TaskCore {
             guard Dates.isValidDate(startDate) else { continue }
             let endDate = statement.text(4)
 
-            switch type {
-            case .once:
+            if type == .once {
                 let done = try isCompleted(taskId: taskId, date: startDate)
                 results.append(
                     TaskSearchResult(
@@ -161,57 +167,68 @@ final class TaskCore {
                         done: done
                     )
                 )
-            case .daily:
-                let excluded = try exclusionDates(taskId: taskId)
-                if startDate > today {
-                    let limitDate: String? = endDate.flatMap {
-                        Dates.isValidDate($0) ? $0 : nil
-                    }
-                    var cursor = startDate
-                    while excluded.contains(cursor) {
-                        let next = Dates.addDays(cursor, 1)
-                        if let limitDate, next >= limitDate {
-                            cursor = ""
-                            break
-                        }
-                        cursor = next
-                    }
-                    if !cursor.isEmpty {
-                        let done = try isCompleted(taskId: taskId, date: cursor)
-                        results.append(
-                            TaskSearchResult(
-                                taskId: taskId,
-                                title: title,
-                                type: type,
-                                date: cursor,
-                                done: done
-                            )
-                        )
-                    }
-                    continue
+                continue
+            }
+
+            let weekdays = type == .weekly ? Set(Self.parseWeekdays(statement.text(5))) : []
+            if type == .weekly, weekdays.isEmpty { continue }
+            let matchesDay: (String) -> Bool = { date in
+                type == .daily || weekdays.contains(Dates.weekdayIndex(date))
+            }
+            let excluded = try exclusionDates(taskId: taskId)
+
+            if startDate > today {
+                let limitDate: String? = endDate.flatMap {
+                    Dates.isValidDate($0) ? $0 : nil
                 }
-                var lastDate = today
-                if let endDate, Dates.isValidDate(endDate), endDate <= today {
-                    lastDate = Dates.addDays(endDate, -1)
-                }
-                guard startDate <= lastDate else { continue }
-                let completions = try completionDates(taskId: taskId)
                 var cursor = startDate
-                while cursor <= lastDate {
-                    if !excluded.contains(cursor) {
-                        results.append(
-                            TaskSearchResult(
-                                taskId: taskId,
-                                title: title,
-                                type: type,
-                                date: cursor,
-                                done: completions.contains(cursor)
-                            )
-                        )
+                var found: String?
+                while true {
+                    if let limitDate, cursor >= limitDate {
+                        break
                     }
-                    if cursor == lastDate { break }
+                    if matchesDay(cursor), !excluded.contains(cursor) {
+                        found = cursor
+                        break
+                    }
                     cursor = Dates.addDays(cursor, 1)
                 }
+                if let date = found {
+                    let done = try isCompleted(taskId: taskId, date: date)
+                    results.append(
+                        TaskSearchResult(
+                            taskId: taskId,
+                            title: title,
+                            type: type,
+                            date: date,
+                            done: done
+                        )
+                    )
+                }
+                continue
+            }
+
+            var lastDate = today
+            if let endDate, Dates.isValidDate(endDate), endDate <= today {
+                lastDate = Dates.addDays(endDate, -1)
+            }
+            guard startDate <= lastDate else { continue }
+            let completions = try completionDates(taskId: taskId)
+            var cursor = startDate
+            while cursor <= lastDate {
+                if matchesDay(cursor), !excluded.contains(cursor) {
+                    results.append(
+                        TaskSearchResult(
+                            taskId: taskId,
+                            title: title,
+                            type: type,
+                            date: cursor,
+                            done: completions.contains(cursor)
+                        )
+                    )
+                }
+                if cursor == lastDate { break }
+                cursor = Dates.addDays(cursor, 1)
             }
         }
 
@@ -227,16 +244,31 @@ final class TaskCore {
     // MARK: - Writes
 
     @discardableResult
-    func createTask(title: String, type: TaskType, date: String) throws -> TaskItem {
-        try createTask(title: title, typeRaw: type.rawValue, date: date)
+    func createTask(
+        title: String,
+        type: TaskType,
+        date: String,
+        weekdays: [Int] = []
+    ) throws -> TaskItem {
+        try createTask(title: title, typeRaw: type.rawValue, date: date, weekdays: weekdays)
     }
 
     @discardableResult
-    func createTask(title: String, type: String, date: String) throws -> TaskItem {
-        try createTask(title: title, typeRaw: type, date: date)
+    func createTask(
+        title: String,
+        type: String,
+        date: String,
+        weekdays: [Int] = []
+    ) throws -> TaskItem {
+        try createTask(title: title, typeRaw: type, date: date, weekdays: weekdays)
     }
 
-    private func createTask(title: String, typeRaw: String, date: String) throws -> TaskItem {
+    private func createTask(
+        title: String,
+        typeRaw: String,
+        date: String,
+        weekdays: [Int]
+    ) throws -> TaskItem {
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, cleaned.count <= 200 else {
             throw InvalidInputError("عنوان تسک نامعتبر است")
@@ -247,14 +279,33 @@ final class TaskCore {
         guard Dates.isValidDate(date) else {
             throw InvalidInputError("تاریخ نامعتبر است")
         }
-        let startDate = type == .daily
-            ? Dates.dailyStartDate(selected: date, today: Dates.today)
-            : date
+        let startDate: String
+        let weekdaysValue: String?
+        switch type {
+        case .once:
+            startDate = date
+            weekdaysValue = nil
+        case .daily:
+            startDate = Dates.dailyStartDate(selected: date, today: Dates.today)
+            weekdaysValue = nil
+        case .weekly:
+            let normalized = Self.normalizedWeekdays(weekdays)
+            guard !normalized.isEmpty else {
+                throw InvalidInputError("روزهای هفته نامعتبر است")
+            }
+            startDate = Dates.dailyStartDate(selected: date, today: Dates.today)
+            weekdaysValue = normalized.map(String.init).joined(separator: ",")
+        }
 
         return try db.transaction {
             _ = try db.run(
-                "INSERT INTO tasks (title, type, start_date) VALUES (?, ?, ?);",
-                [.text(cleaned), .text(type.rawValue), .text(startDate)]
+                "INSERT INTO tasks (title, type, start_date, weekdays) VALUES (?, ?, ?, ?);",
+                [
+                    .text(cleaned),
+                    .text(type.rawValue),
+                    .text(startDate),
+                    weekdaysValue.map { SQLValue.text($0) } ?? .null
+                ]
             )
             let id = db.lastInsertRowID
             return TaskItem(id: id, title: cleaned, type: type, done: false, version: 0)
@@ -364,7 +415,7 @@ final class TaskCore {
                     throw TaskNotOnDateError()
                 }
                 _ = try db.run("DELETE FROM tasks WHERE id = ?;", [.int(taskId)])
-            case .daily:
+            case .daily, .weekly:
                 let excluded = try isExcluded(taskId: taskId, date: date)
                 guard isApplicable(record, on: date), !excluded else {
                     throw TaskNotOnDateError()
@@ -416,12 +467,15 @@ final class TaskCore {
         try statement.bind([.int(id)])
         guard try statement.step() else { return nil }
         let rawType = statement.text(2) ?? ""
+        let type = TaskType(rawValue: rawType) ?? .once
+        let weekdays = type == .weekly ? Set(Self.parseWeekdays(statement.text(5))) : []
         return TaskRecord(
             id: statement.int(0),
             title: statement.text(1) ?? "",
-            type: TaskType(rawValue: rawType) ?? .once,
+            type: type,
             startDate: statement.text(3) ?? "",
-            endDate: statement.text(4)
+            endDate: statement.text(4),
+            weekdays: weekdays
         )
     }
 
@@ -435,7 +489,27 @@ final class TaskCore {
                 return false
             }
             return true
+        case .weekly:
+            guard record.startDate <= date else { return false }
+            if let endDate = record.endDate, endDate <= date {
+                return false
+            }
+            return record.weekdays.contains(Dates.weekdayIndex(date))
         }
+    }
+
+    static func parseWeekdays(_ value: String?) -> [Int] {
+        guard let value, !value.isEmpty else { return [] }
+        let parsed = value
+            .split(separator: ",")
+            .compactMap { Int($0) }
+            .filter { (0...6).contains($0) }
+        return Array(Set(parsed)).sorted()
+    }
+
+    static func normalizedWeekdays(_ weekdays: [Int]) -> [Int] {
+        guard weekdays.allSatisfy({ (0...6).contains($0) }) else { return [] }
+        return Array(Set(weekdays)).sorted()
     }
 
     private func isExcluded(taskId: Int64, date: String) throws -> Bool {
