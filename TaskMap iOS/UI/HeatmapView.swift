@@ -12,7 +12,7 @@ struct HeatmapView: View {
 
     private let cellSize: CGFloat = 24
     private let gap: CGFloat = 4
-    private let corner: CGFloat = 3
+    private let corner: CGFloat = 6
     private let monthRowHeight: CGFloat = 16
     private let yearRowHeight: CGFloat = 16
     private let weekdayWidth: CGFloat = 16
@@ -206,7 +206,7 @@ struct HeatmapView: View {
                 }
                 .overlay {
                     if isSelected {
-                        RoundedRectangle(cornerRadius: corner + 2, style: .continuous)
+                        RoundedRectangle(cornerRadius: corner + 4, style: .continuous)
                             .stroke(palette.accent, lineWidth: 2)
                             .padding(-2)
                     }
@@ -214,7 +214,7 @@ struct HeatmapView: View {
                 .opacity(isFuture && !isSelected ? 0.5 : 1)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableScaleStyle())
         .accessibilityLabel(accessibilityLabel(for: day.key, stat: stat))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
     }
@@ -251,11 +251,11 @@ struct HeatmapView: View {
                 .font(.vazir(size: 11))
                 .foregroundStyle(palette.fgMuted)
             ForEach(0..<5, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(legendColor(index))
                     .frame(width: 12, height: 12)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .stroke(palette.border.opacity(0.4), lineWidth: 0.5)
                     }
             }

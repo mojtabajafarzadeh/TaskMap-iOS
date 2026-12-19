@@ -6,13 +6,14 @@ struct CalendarSheet: View {
     @Environment(TaskStore.self) private var store
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var year: Int
     @State private var month: Int
     @State private var statsByDate: [String: DayStats] = [:]
 
     private static let weekdaySymbols = ["ش", "ی", "د", "س", "چ", "پ", "ج"]
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
 
     private struct CalendarCell: Identifiable {
         let key: String
@@ -49,28 +50,35 @@ struct CalendarSheet: View {
         return "\(Dates.formatMonth(info.first)) \(Dates.fa(year, grouping: false))"
     }
 
+    private var gridAnimation: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.2)
+            : .spring(response: 0.35, dampingFraction: 0.85)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             topBar
             weekdayHeader
-            LazyVGrid(columns: columns, spacing: 4) {
+            LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(Array(cells.enumerated()), id: \.offset) { pair in
                     if let cell = pair.element {
                         dayCell(cell)
                     } else {
                         Color.clear
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: 48)
                     }
                 }
             }
+            .animation(gridAnimation, value: month)
+            .animation(gridAnimation, value: year)
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(palette.canvas.ignoresSafeArea())
+        .environment(\.layoutDirection, .rightToLeft)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(palette.canvas)
         .onAppear {
             if let parts = Dates.persianYearMonth(store.selected) {
                 year = parts.year
@@ -81,40 +89,44 @@ struct CalendarSheet: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 8) {
-            Button("بستن") {
-                dismiss()
+        ZStack {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        shiftMonth(by: -1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .buttonStyle(GlassIconButtonStyle(palette: palette))
+                    .accessibilityLabel("ماه قبل")
+                    Text(monthTitle)
+                        .font(.vazir(size: 16, weight: .bold))
+                        .foregroundStyle(palette.fg)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .multilineTextAlignment(.center)
+                        .frame(width: 84)
+                    Button {
+                        shiftMonth(by: 1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(GlassIconButtonStyle(palette: palette))
+                    .accessibilityLabel("ماه بعد")
+                }
             }
-            .buttonStyle(SecondaryButtonStyle(palette: palette))
-            Spacer(minLength: 0)
-            HStack(spacing: 8) {
-                Button {
-                    shiftMonth(by: -1)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 14, weight: .semibold))
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                Button("بستن") {
+                    dismiss()
                 }
-                .buttonStyle(SecondaryButtonStyle(palette: palette))
-                .accessibilityLabel("ماه قبل")
-                Text(monthTitle)
-                    .font(.vazir(size: 16, weight: .semiBold))
-                    .foregroundStyle(palette.fg)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Button {
-                    shiftMonth(by: 1)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                }
-                .buttonStyle(SecondaryButtonStyle(palette: palette))
-                .accessibilityLabel("ماه بعد")
+                .buttonStyle(GlassPillButtonStyle(palette: palette))
             }
         }
     }
 
     private var weekdayHeader: some View {
-        LazyVGrid(columns: columns, spacing: 4) {
+        LazyVGrid(columns: columns, spacing: 6) {
             ForEach(Array(Self.weekdaySymbols.enumerated()), id: \.offset) { pair in
                 Text(pair.element)
                     .font(.vazir(size: 11, weight: .medium))
@@ -127,40 +139,38 @@ struct CalendarSheet: View {
     private func dayCell(_ cell: CalendarCell) -> some View {
         let isToday = cell.key == store.today
         let isSelected = cell.key == store.selected
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
         return Button {
             onSelectDate(cell.key)
             dismiss()
         } label: {
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 Text(Dates.fa(cell.day, grouping: false))
-                    .font(.vazir(size: 14, weight: .medium))
+                    .font(.vazir(size: 15, weight: .semiBold))
                     .foregroundStyle(isSelected ? palette.accent : palette.fg)
                     .lineLimit(1)
                 Circle()
                     .fill(dotColor(for: cell.key))
                     .frame(width: 6, height: 6)
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 48)
             .background(
-                shape.fill(palette.surface)
+                shape
+                    .fill(isSelected ? palette.accent.opacity(0.22) : palette.surface.opacity(0.9))
             )
             .overlay {
-                if isToday {
-                    shape.strokeBorder(palette.accent, lineWidth: 1)
-                }
-            }
-            .overlay {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(palette.accent, lineWidth: 2)
-                        .padding(-2)
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(palette.accent, lineWidth: 2.5)
+                        .padding(-3)
+                } else if isToday {
+                    shape.strokeBorder(palette.accent, lineWidth: 1.5)
                 }
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableScaleStyle())
         .accessibilityLabel(accessibilityLabel(for: cell.key))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
     }

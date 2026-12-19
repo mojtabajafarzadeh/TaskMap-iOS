@@ -11,6 +11,7 @@ struct DaySectionView: View {
 
     @Environment(TaskStore.self) private var store
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var filter: DayTaskFilter = .all
     @State private var newTitle = ""
@@ -39,6 +40,12 @@ struct DaySectionView: View {
         return Int((Double(doneCount) / Double(totalCount) * 100).rounded())
     }
 
+    private var listAnimation: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : .spring(response: 0.35, dampingFraction: 0.85)
+    }
+
     private var filteredTasks: [TaskItem] {
         switch filter {
         case .all:
@@ -65,7 +72,7 @@ struct DaySectionView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             dayHeader
             if totalCount > 0 {
                 progressSection
@@ -75,18 +82,22 @@ struct DaySectionView: View {
                 Text(dayHint)
                     .font(.vazir(size: 12))
                     .foregroundStyle(palette.fgMuted)
+                    .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Picker("فیلتر تسک‌ها", selection: $filter) {
-                Text("همه").tag(DayTaskFilter.all)
-                Text("انجام‌نشده").tag(DayTaskFilter.open)
-                Text("انجام‌شده").tag(DayTaskFilter.done)
-            }
-            .pickerStyle(.segmented)
+            GlassSegmentedPicker(
+                options: [
+                    GlassSegmentedPicker.Option(value: DayTaskFilter.all, title: "همه"),
+                    GlassSegmentedPicker.Option(value: DayTaskFilter.open, title: "انجام‌نشده"),
+                    GlassSegmentedPicker.Option(value: DayTaskFilter.done, title: "انجام‌شده")
+                ],
+                selection: $filter,
+                palette: palette
+            )
             taskList
         }
-        .padding(12)
-        .card(palette)
+        .padding(16)
+        .glassPanel(palette, cornerRadius: 28)
         .sheet(item: $editingTask) { task in
             EditTitleSheet(task: task)
         }
@@ -96,14 +107,20 @@ struct DaySectionView: View {
 
     private var dayHeader: some View {
         HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(Dates.formatFull(store.selected))
-                    .font(.vazir(size: 17, weight: .semiBold))
+                    .font(.vazir(size: 20, weight: .bold))
                     .foregroundStyle(palette.fg)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
                 if store.selected == store.today {
                     Text("امروز")
                         .font(.vazir(size: 12, weight: .medium))
                         .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(palette.accentMuted))
+                        .overlay(Capsule().stroke(palette.accent.opacity(0.35), lineWidth: 1))
                 }
             }
             Spacer(minLength: 0)
@@ -111,15 +128,14 @@ struct DaySectionView: View {
                 Button("برگشت به امروز") {
                     store.select(store.today)
                 }
-                .buttonStyle(SecondaryButtonStyle(palette: palette))
+                .buttonStyle(GlassPillButtonStyle(palette: palette))
             }
             Button {
                 onOpenCalendar()
             } label: {
                 Image(systemName: "calendar")
-                    .font(.system(size: 16, weight: .medium))
             }
-            .buttonStyle(SecondaryButtonStyle(palette: palette))
+            .buttonStyle(GlassIconButtonStyle(palette: palette))
             .accessibilityLabel("تقویم")
         }
     }
@@ -127,7 +143,7 @@ struct DaySectionView: View {
     // MARK: - Progress
 
     private var progressSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("\(Dates.fa(doneCount)) از \(Dates.fa(totalCount)) تسک انجام شده (\(Dates.fa(percent))٪)")
                 .font(.vazir(size: 13, weight: .medium))
                 .foregroundStyle(palette.fgMuted)
@@ -141,42 +157,51 @@ struct DaySectionView: View {
                 }
             }
             .frame(height: 8)
-            .animation(.easeInOut(duration: 0.25), value: doneCount)
-            .animation(.easeInOut(duration: 0.25), value: totalCount)
+            .animation(listAnimation, value: doneCount)
+            .animation(listAnimation, value: totalCount)
         }
     }
 
     // MARK: - Input
 
     private var inputRow: some View {
-        HStack(spacing: 8) {
-            TextField("تسک جدید...", text: $newTitle)
-                .font(.vazir(size: 15))
-                .foregroundStyle(palette.fg)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 44)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(palette.input)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(palette.border, lineWidth: 1)
-                }
-                .focused($inputFocused)
-                .onSubmit {
-                    requestAdd()
-                }
-                .onChange(of: newTitle) { _, value in
-                    if value.count > 200 {
-                        newTitle = String(value.prefix(200))
+        GlassEffectContainer(spacing: 6) {
+            HStack(spacing: 10) {
+                TextField("تسک جدید...", text: $newTitle)
+                    .font(.vazir(size: 15))
+                    .foregroundStyle(palette.fg)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                    .glassField(palette, cornerRadius: 22)
+                    .focused($inputFocused)
+                    .onSubmit {
+                        requestAdd()
                     }
+                    .onChange(of: newTitle) { _, value in
+                        if value.count > 200 {
+                            newTitle = String(value.prefix(200))
+                        }
+                    }
+                Button {
+                    requestAdd()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(trimmedTitle.isEmpty ? palette.fgMuted : palette.accent)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
+                        .glassEffect(
+                            .regular.interactive(),
+                            in: Circle()
+                        )
                 }
-            Button("افزودن") {
-                requestAdd()
+                .buttonStyle(PressableScaleStyle())
+                .disabled(trimmedTitle.isEmpty)
+                .opacity(trimmedTitle.isEmpty ? 0.65 : 1)
+                .animation(listAnimation, value: trimmedTitle.isEmpty)
+                .accessibilityLabel("افزودن تسک")
+                .accessibilityHint("تسک جدید را به همین روز اضافه می‌کند")
             }
-            .buttonStyle(PrimaryButtonStyle(palette: palette, isEnabled: !trimmedTitle.isEmpty))
-            .disabled(trimmedTitle.isEmpty)
         }
         .confirmationDialog(
             "«\(pendingTitle)»",
@@ -207,72 +232,95 @@ struct DaySectionView: View {
     private static let weekdaySymbols = ["ش", "ی", "د", "س", "چ", "پ", "ج"]
 
     private var weekdayPickerSheet: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("روزهای هفته")
-                .font(.vazir(size: 18, weight: .bold))
-                .foregroundStyle(palette.fg)
-            Text("«\(pendingTitle)»")
-                .font(.vazir(size: 14, weight: .medium))
-                .foregroundStyle(palette.fgMuted)
-                .lineLimit(2)
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
-                spacing: 6
-            ) {
-                ForEach(Array(Self.weekdaySymbols.enumerated()), id: \.offset) { pair in
-                    weekdayChip(index: pair.offset, label: pair.element)
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("روزهای هفته")
+                    .font(.vazir(size: 20, weight: .bold))
+                    .foregroundStyle(palette.fg)
+                Text("«\(pendingTitle)»")
+                    .font(.vazir(size: 14, weight: .medium))
+                    .foregroundStyle(palette.fgMuted)
+                    .lineLimit(2)
+                    .lineSpacing(3)
+            }
+            GlassEffectContainer(spacing: 4) {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
+                    spacing: 6
+                ) {
+                    ForEach(Array(Self.weekdaySymbols.enumerated()), id: \.offset) { pair in
+                        weekdayChip(index: pair.offset, label: pair.element)
+                    }
                 }
             }
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                Button("انصراف") {
-                    showWeekdayPicker = false
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    Button("انصراف") {
+                        showWeekdayPicker = false
+                    }
+                    .buttonStyle(GlassPillButtonStyle(palette: palette))
+                    Button("افزودن") {
+                        let days = weeklySelection.sorted()
+                        store.addTask(title: pendingTitle, type: .weekly, weekdays: days)
+                        showWeekdayPicker = false
+                        finishAdd()
+                    }
+                    .buttonStyle(
+                        GlassPillButtonStyle(
+                            palette: palette,
+                            isEnabled: !weeklySelection.isEmpty,
+                            weight: .semiBold,
+                            horizontalPadding: 18
+                        )
+                    )
+                    .disabled(weeklySelection.isEmpty)
+                    .animation(listAnimation, value: weeklySelection.isEmpty)
                 }
-                .buttonStyle(SecondaryButtonStyle(palette: palette))
-                Button("افزودن") {
-                    let days = weeklySelection.sorted()
-                    store.addTask(title: pendingTitle, type: .weekly, weekdays: days)
-                    showWeekdayPicker = false
-                    finishAdd()
-                }
-                .buttonStyle(PrimaryButtonStyle(palette: palette, isEnabled: !weeklySelection.isEmpty))
-                .disabled(weeklySelection.isEmpty)
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(palette.canvas.ignoresSafeArea())
+        .environment(\.layoutDirection, .rightToLeft)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(palette.canvas)
+    }
+
+    private func toggleWeekday(_ index: Int) {
+        if weeklySelection.contains(index) {
+            weeklySelection.remove(index)
+        } else {
+            weeklySelection.insert(index)
+        }
     }
 
     private func weekdayChip(index: Int, label: String) -> some View {
         let isSelected = weeklySelection.contains(index)
         return Button {
-            if isSelected {
-                weeklySelection.remove(index)
-            } else {
-                weeklySelection.insert(index)
+            withAnimation(listAnimation) {
+                toggleWeekday(index)
             }
         } label: {
-            Text(label)
-                .font(.vazir(size: 15, weight: .semiBold))
-                .foregroundStyle(isSelected ? palette.onPrimary : palette.fg)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isSelected ? palette.primary : palette.surface)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(palette.border, lineWidth: 1)
-                }
-                .contentShape(Rectangle())
+            weekdayChipLabel(label, isSelected: isSelected)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableScaleStyle())
         .accessibilityLabel(Dates.weekdayNames[index])
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+    }
+
+    @ViewBuilder
+    private func weekdayChipLabel(_ label: String, isSelected: Bool) -> some View {
+        let text = Text(label)
+            .font(.vazir(size: 15, weight: isSelected ? .bold : .medium))
+            .foregroundStyle(isSelected ? palette.accent : palette.fgMuted)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        if isSelected {
+            text
+                .glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            text
+        }
     }
 
     private func requestAdd() {
@@ -310,11 +358,19 @@ struct DaySectionView: View {
     @ViewBuilder
     private var taskList: some View {
         if filteredTasks.isEmpty {
-            Text(emptyMessage)
-                .font(.vazir(size: 13))
-                .foregroundStyle(palette.fgMuted)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 16)
+            VStack(spacing: 8) {
+                Image(systemName: "checklist")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(palette.fgMuted.opacity(0.7))
+                Text(emptyMessage)
+                    .font(.vazir(size: 13))
+                    .foregroundStyle(palette.fgMuted)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 20)
         } else {
             VStack(spacing: 8) {
                 ForEach(filteredTasks) { task in
@@ -327,6 +383,7 @@ struct DaySectionView: View {
                     )
                 }
             }
+            .animation(listAnimation, value: filteredTasks)
             .confirmationDialog(
                 deleteDialogTitle,
                 isPresented: deleteDialogBinding,
@@ -387,35 +444,36 @@ private struct TaskRowView: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: 10) {
             Button(action: onToggle) {
-                Image(systemName: task.done ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 20, weight: .medium))
+                Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 23, weight: .medium))
                     .foregroundStyle(task.done ? palette.primary : palette.fgMuted)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+                    .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableScaleStyle())
             .accessibilityLabel(task.done ? "برگرداندن به انجام‌نشده" : "علامت‌زدن به‌عنوان انجام‌شده")
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(task.title)
                     .font(.vazir(size: 15))
                     .foregroundStyle(task.done ? palette.fgMuted : palette.fg)
                     .strikethrough(task.done, color: palette.fgMuted)
+                    .lineSpacing(4)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 if task.type != .once {
                     Text(task.type == .daily ? "🔁 روزانه" : "📅 هفتگی")
                         .font(.vazir(size: 11, weight: .medium))
                         .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(palette.accentMuted)
-                        )
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(palette.accentMuted))
                 }
             }
             .padding(.top, 11)
@@ -441,7 +499,8 @@ private struct TaskRowView: View {
             }
             .accessibilityLabel("گزینه‌های تسک")
         }
-        .padding(.horizontal, 4)
-        .card(palette)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .tile(palette, cornerRadius: 20)
     }
 }

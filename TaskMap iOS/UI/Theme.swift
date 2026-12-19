@@ -112,64 +112,124 @@ extension Color {
     }
 }
 
-private struct CardModifier: ViewModifier {
-    let palette: Palette
+// MARK: - Ambient backdrop
 
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(palette.surface)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(palette.border, lineWidth: 1)
-            }
+/// A quiet, mesh-lit backdrop that gives the Liquid Glass layers something to refract.
+/// It is static by design: no looping or full-screen motion.
+struct AmbientBackground: View {
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        MeshGradient(
+            width: 3,
+            height: 3,
+            points: [
+                SIMD2<Float>(0, 0), SIMD2<Float>(0.5, 0), SIMD2<Float>(1, 0),
+                SIMD2<Float>(0, 0.5), SIMD2<Float>(0.5, 0.5), SIMD2<Float>(1, 0.5),
+                SIMD2<Float>(0, 1), SIMD2<Float>(0.5, 1), SIMD2<Float>(1, 1)
+            ],
+            colors: [
+                palette.canvas, palette.canvas, palette.fg.opacity(0.07),
+                palette.canvas, palette.canvas, palette.canvas,
+                palette.fg.opacity(0.05), palette.canvas, palette.canvas
+            ]
+        )
+        .ignoresSafeArea()
     }
 }
+
+// MARK: - Liquid Glass surfaces and controls
 
 extension View {
-    func card(_ palette: Palette) -> some View {
-        modifier(CardModifier(palette: palette))
+    /// A colorless Liquid Glass surface for structural content groups.
+    func glassPanel(_ palette: Palette, cornerRadius: CGFloat = 28) -> some View {
+        glassEffect(
+            .regular,
+            in: .rect(cornerRadius: cornerRadius)
+        )
+    }
+
+    /// A colorless interactive Liquid Glass well for text input.
+    func glassField(_ palette: Palette, cornerRadius: CGFloat = 18) -> some View {
+        glassEffect(
+            .regular.interactive(),
+            in: .rect(cornerRadius: cornerRadius)
+        )
+    }
+
+    /// A flat, opaque content tile for rows inside a glass panel.
+    func tile(_ palette: Palette, cornerRadius: CGFloat = 20) -> some View {
+        background(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(palette.surface)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(palette.borderMuted, lineWidth: 1)
+        }
+    }
+
+    /// Guarantees a 44pt minimum hit target around compact glass buttons.
+    func tapTarget(minHeight: CGFloat = 44) -> some View {
+        frame(minHeight: minHeight)
+            .contentShape(Rectangle())
     }
 }
 
-struct SecondaryButtonStyle: ButtonStyle {
-    let palette: Palette
-
+/// Touch-down is instant (no tween); release springs back from the live value.
+struct PressableScaleStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.vazir(size: 14, weight: .medium))
-            .foregroundStyle(palette.fg)
-            .padding(.horizontal, 12)
-            .frame(minWidth: 44, minHeight: 44)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(configuration.isPressed ? palette.secondaryHover : palette.secondary)
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .animation(
+                configuration.isPressed ? nil : .spring(response: 0.3, dampingFraction: 0.72),
+                value: configuration.isPressed
             )
-            .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(palette.border, lineWidth: 1)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
-struct PrimaryButtonStyle: ButtonStyle {
+/// A colorless Liquid Glass pill for text buttons, with clear label contrast.
+struct GlassPillButtonStyle: ButtonStyle {
     let palette: Palette
     var isEnabled: Bool = true
+    var weight: VazirWeight = .medium
+    var horizontalPadding: CGFloat = 12
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.vazir(size: 14, weight: .semiBold))
-            .foregroundStyle(palette.onPrimary)
-            .padding(.horizontal, 14)
-            .frame(minWidth: 44, minHeight: 44)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(configuration.isPressed ? palette.primaryHover : palette.primary)
+            .font(.vazir(size: 14, weight: weight))
+            .foregroundStyle(isEnabled ? palette.fg : palette.fgMuted)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, horizontalPadding)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .opacity(isEnabled ? 1 : 0.6)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(
+                configuration.isPressed ? nil : .spring(response: 0.3, dampingFraction: 0.72),
+                value: configuration.isPressed
             )
-            .opacity(isEnabled ? 1 : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// A colorless Liquid Glass circle for compact icon-only buttons.
+struct GlassIconButtonStyle: ButtonStyle {
+    let palette: Palette
+    var size: CGFloat = 44
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(palette.fg)
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: Circle())
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .animation(
+                configuration.isPressed ? nil : .spring(response: 0.3, dampingFraction: 0.72),
+                value: configuration.isPressed
+            )
     }
 }
